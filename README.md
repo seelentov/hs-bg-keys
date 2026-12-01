@@ -1,7 +1,7 @@
 # HSKeys — keyboard controls for Hearthstone Battlegrounds
 
 A BepInEx plugin that lets you play a whole Battlegrounds game from the keyboard. The mouse keeps working as usual, and you can mix both at any time.
-A controls panel sits in the top-right corner, and numbers appear over cards whenever the digit keys pick something.
+A controls panel sits in the top-right corner, R / F / Q badges sit over the Tavern buttons, and numbers appear over cards whenever the digit keys pick something.
 
 | Key | Action |
 |---|---|

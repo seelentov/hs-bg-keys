@@ -19,7 +19,7 @@ using UnityEngine;
 
 namespace HSKeys
 {
-    [BepInPlugin("hskeys.battlegrounds", "HSKeys", "0.1.0")]
+    [BepInPlugin("hskeys.battlegrounds", "HSKeys", "0.1.1")]
     public class Plugin : BaseUnityPlugin
     {
         const float QuickSellDelay = 0.23f;   // delay between landing and selling (S)
@@ -38,6 +38,7 @@ namespace HSKeys
         // overlay: controls panel + key numbers over cards
         bool inGame;
         readonly List<(Card card, int key, Color color)> numbers = new List<(Card, int, Color)>();
+        readonly List<(Card card, string key)> keyLabels = new List<(Card, string)>();   // R / F / Q over the Tavern buttons
         static readonly Color ValidColor = new Color(0.75f, 0.95f, 1f, 1f);
         static readonly Color HoverColor = new Color(1f, 0.85f, 0.3f, 1f);
         static readonly Color InvalidColor = new Color(0.3f, 0.3f, 0.3f, 0.75f);
@@ -59,6 +60,7 @@ namespace HSKeys
                 Reset();
                 inGame = gs != null && GameMgr.Get() != null && GameMgr.Get().IsBattlegrounds();   // spectating: panel only
                 numbers.Clear();
+                keyLabels.Clear();
                 return;
             }
             inGame = true;
@@ -77,6 +79,7 @@ namespace HSKeys
         void UpdateNumbers(GameState gs, InputManager im)
         {
             numbers.Clear();
+            keyLabels.Clear();
             var over = im.GetMousedOverCard();
             void Add(Card c, int key, bool valid) { if (c != null) numbers.Add((c, key, c == over ? HoverColor : valid ? ValidColor : InvalidColor)); }
 
@@ -108,8 +111,18 @@ namespace HSKeys
                     if (sub != null) for (int i = 0; i < board.Count && i < 8; i++)
                         Add(board[i].GetCard(), i + 1, sub.IsValidTarget(board[i].GetEntityId()) && !sellQueue.ContainsKey(board[i].GetEntityId()));
                     return;
+                case GameState.ResponseMode.OPTION:   // Tavern: the buttons are on screen
+                    foreach (var b in Buttons(gs))
+                    {
+                        var key = ButtonKeys.FirstOrDefault(k => b.GetCardId().IndexOf(k.idPart, StringComparison.OrdinalIgnoreCase) >= 0).key;
+                        var c = b.GetCard();
+                        if (key != null && c != null && c.GetActor() != null && c.GetActor().IsShown()) keyLabels.Add((c, key));
+                    }
+                    return;
             }
         }
+
+        static readonly (string idPart, string key)[] ButtonKeys = { ("Reroll", "R"), ("Lock", "F"), ("TechUp", "Q") };
 
         void OnGUI()
         {
@@ -132,9 +145,22 @@ namespace HSKeys
             GUI.Box(new Rect(Screen.width - size.x - 12 * scale, 12 * scale, size.x, size.y), text, panelStyle);
 
             var cam = Camera.main;
-            if (cam == null || numbers.Count == 0) return;
+            if (cam == null) return;
             numberStyle ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold };
             numberStyle.normal.background = dark;
+
+            // key badge just above each Tavern button
+            numberStyle.fontSize = Mathf.RoundToInt(22 * scale);
+            numberStyle.normal.textColor = HoverColor;
+            float k = 34 * scale;
+            foreach (var (card, key) in keyLabels)
+            {
+                if (card == null) continue;
+                var p = cam.WorldToScreenPoint(card.transform.position);
+                if (p.z < 0) continue;
+                GUI.Box(new Rect(p.x - k / 2, Screen.height - p.y - Screen.height * 0.06f - k / 2, k, k), key, numberStyle);
+            }
+
             numberStyle.fontSize = Mathf.RoundToInt(30 * scale);
             float d = 46 * scale;
             foreach (var (card, key, color) in numbers)
@@ -355,14 +381,14 @@ namespace HSKeys
         void Buy(GameState gs, Entity v)
         {
             if (v.HasTag(GAME_TAG.IS_A_SHOP_CHOICE_CARD)) InputManager.Get().DoNetworkResponse(v);
-            else SendHoverTarget(gs, v, showError: true);
+            else SendHoverTarget(gs, v, "DragBuy", showError: true);   // TB_BaconShop_DragBuy, _DragBuy_Spell
         }
 
-        void Sell(GameState gs, Entity v) => SendHoverTarget(gs, v, showError: true);
+        void Sell(GameState gs, Entity v) => SendHoverTarget(gs, v, "DragSell", showError: true);   // TB_BaconShop_DragSell
 
         // MoveMinionHoverTarget.DropCardOnHoverTarget: buying (drop on the hand) and selling (drop on Bob) are both
         // a POWER option of a hover-target entity with the dragged minion as its target.
-        bool SendHoverTarget(GameState gs, Entity held, bool showError)
+        bool SendHoverTarget(GameState gs, Entity held, string idPart, bool showError)
         {
             var list = gs.GetOptionsPacket()?.List;
             if (list == null) return false;
@@ -376,7 +402,7 @@ namespace HSKeys
                 var o = list[i];
                 if (o.Type != Network.Options.Option.OptionType.POWER) continue;
                 var target = gs.GetEntity(o.Main.ID);
-                if (target == null || !target.IsMoveMinionHoverTarget()) continue;
+                if (target == null || !target.IsMoveMinionHoverTarget() || target.GetCardId().IndexOf(idPart, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 errSource = target;
                 if (!o.Main.IsValidTarget(id))
                 {
@@ -440,7 +466,7 @@ namespace HSKeys
                 var m = gs.GetEntity(id);
                 if (m == null || !IsMyBoard(m) || Time.time > sellGiveUp[id]) { sellQueue.Remove(id); sellGiveUp.Remove(id); continue; }
                 if (Time.time < sellQueue[id] || gs.GetResponseMode() != GameState.ResponseMode.OPTION) continue;
-                if (SendHoverTarget(gs, m, showError: false)) { sellQueue.Remove(id); sellGiveUp.Remove(id); }
+                if (SendHoverTarget(gs, m, "DragSell", showError: false)) { sellQueue.Remove(id); sellGiveUp.Remove(id); }
             }
         }
 
